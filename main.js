@@ -144,13 +144,22 @@ function writeCsvFiles(state) {
     });
   });
 
+  // 장기업무에 연결된 작업 카드는 제목 앞에 [장기업무명]을 붙여 업무일지에서 묶여 보이게 한다
+  const ltTitle = {};
+  (state.longterm || []).forEach((c) => { ltTitle[c.id] = c.title; });
+  const rowTitle = (c) => {
+    const p = c.parentId && ltTitle[c.parentId];
+    if (!p) return c.title;
+    return c.title === p ? '[' + p + ']' : '[' + p + '] ' + c.title;
+  };
+
   const header = ['날짜', '요일', '제목', '우선순위', '태그', '마감기한', '완료', '완료일', '메모', '등록일'];
   Object.keys(months).forEach((mk) => {
     const rows = months[mk].sort((a, b) => a.date - b.date);
     const lines = [header.map(csvEscape).join(',')];
     rows.forEach((r) => {
       lines.push([
-        fmtDate(r.date), r.day, r.c.title, PRIO_KO[r.c.prio] || '',
+        fmtDate(r.date), r.day, rowTitle(r.c), PRIO_KO[r.c.prio] || '',
         r.c.tag || '', r.c.due || '', r.c.done ? '완료' : '미완료',
         isoDay(r.c.doneAt), r.c.memo || '', isoDay(r.c.createdAt)
       ].map(csvEscape).join(','));

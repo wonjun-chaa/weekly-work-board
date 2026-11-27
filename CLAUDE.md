@@ -37,9 +37,11 @@
 
 ## 데이터
 - 상태 파일: `%APPDATA%/weekly-work-board/board-state.json` (공휴일 캐시는 같은 폴더 `holidays-cache.json`, 별도 관리)
-- 형태: `{ weeks: { 'YYYY-MM-DD(월요일)': { mon..fri: Card[] } }, longterm: Card[], longtermCategories: string[], schedules: Schedule[], vacation: { 'YYYY': number }, tagColors: { tag: 0-7 }, hideDone }`
+- 형태: `{ weeks: { 'YYYY-MM-DD(월요일)': { mon..fri: Card[] } }, longterm: Card[], longtermCategories: string[], schedules: Schedule[], vacation: { 'YYYY': number }, tagColors: { tag: 0-7 }, hideDone, showDoneLongterm }`
 - Schedule(월간 전용): `{ id, title, type: delivery|meeting|trip|vacation|etc, leave: ''|full|half, start: 'YYYY-MM-DD', end: '', time: 'HH:MM', memo, createdAt }` — `end`는 여러 날 걸칠 때만(단일일은 `''`), 둘째 날부터 칩에 `…` 접두. `leave`는 `type:'vacation'`에서만 의미 있음. 유형 색은 기존 태그 토큰 재사용(`.sc-delivery`→t5, meeting→t1, trip→t2, vacation→t6, etc→t7)이라 테마 4블록을 건드릴 필요 없음.
-- Card: `{ id, title, memo, prio: high|mid|low, tag, due: 'YYYY-MM-DD', done, doneAt?, subs, createdAt }`
+- Card: `{ id, title, memo, prio: high|mid|low, tag, due: 'YYYY-MM-DD', done, doneAt?, subs, parentId?, createdAt }`
+- **작업 카드**(여러 날 나눠 하는 일): 요일 카드의 `parentId`가 장기업무 id를 가리킨다. 장기업무 카드의 "＋ 오늘 작업"(이번 주·평일이면 오늘 열, 아니면 보고 있는 주 월요일) 또는 편집 모달의 "장기업무 연결"로 만든다. 작업 카드 완료 = 그날 분량 끝, 장기업무 완료와는 별개. 제목을 비우면 장기업무 이름으로 저장. 카드 위에 `↳ 장기업무명 · D-n`, 장기업무 카드엔 `작업 n일` 칩 + 모달 "작업 기록". 장기업무 삭제 시 작업 카드는 `parentId`만 떼고 남김. CSV 제목은 `[장기업무명] 작업제목`.
+- 완료된 장기업무는 **기본 숨김** — 장기 업무 열 머리 "완료 n 보기" 토글(`state.showDoneLongterm`). 주간 "완료 숨기기"(`hideDone`)는 요일 열에만 적용.
 - 하위업무(`subs`): `[{ id, title, done }]` — 편집 모달에서만 수정(취소 시 폐기), 카드에는 `☑ 완료/전체` 칩만 표시. CSV에는 미포함.
 - CSV: `문서/주간업무보드/업무기록-YYYY-MM.csv` (날짜/요일/제목/우선순위/태그/마감기한/완료/완료일/메모/등록일) + `장기업무.csv`. BOM+CRLF (엑셀 한글). **월간 일정·휴가는 CSV 미기록**(board-state.json에만).
 

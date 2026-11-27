@@ -548,6 +548,60 @@ input, textarea, select { font: inherit; color: inherit; }
   font-variant-numeric: tabular-nums;
 }
 .sub-chip.all-done { color: var(--accent-ink); background: var(--accent-soft); }
+/* 장기업무 ↔ 요일 작업 카드 연결 */
+.card-parent {
+  margin: 0 0 4px 24px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-parent .dd { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.card-parent .dd.urgent { color: var(--danger); font-weight: 700; }
+.session-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 99px;
+  white-space: nowrap;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  font-variant-numeric: tabular-nums;
+}
+.work-add {
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 99px;
+  border: 1px dashed var(--accent);
+  background: transparent;
+  color: var(--accent-ink);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.work-add:hover { background: var(--accent-soft); }
+.lt-done-toggle {
+  font: inherit;
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lt-done-toggle.on { color: var(--accent-ink); border-color: var(--accent); background: var(--accent-soft); }
+.lt-done-toggle + .count { margin-left: 0; }
+.work-log { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.work-log .row { display: flex; gap: 8px; align-items: baseline; }
+.work-log .d { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 64px; }
+.work-log .row.done .t { color: var(--muted); text-decoration: line-through; }
+.work-log .empty { color: var(--muted); }
+.field-hint { margin-top: 4px; font-size: 11.5px; color: var(--muted); }
 .card-memo {
   margin: 5px 0 0 24px;
   font-size: 12px;
@@ -1153,6 +1207,15 @@ input, textarea, select { font: inherit; color: inherit; }
       <label for="fTitle">제목</label>
       <input type="text" id="fTitle" required maxlength="120" placeholder="예: 주간 보고서 작성">
     </div>
+    <div class="field" id="fParentField">
+      <label for="fParent">장기업무 연결</label>
+      <select id="fParent"></select>
+      <div class="field-hint">연결하면 장기업무의 작업 기록에 쌓입니다. 제목을 비우면 장기업무 이름으로 저장돼요.</div>
+    </div>
+    <div class="field" id="fLogField">
+      <label>작업 기록</label>
+      <div class="work-log" id="fLog"></div>
+    </div>
     <div class="field">
       <label for="fMemo">메모</label>
       <textarea id="fMemo" maxlength="1000" placeholder="세부 내용, 링크 등 (선택)"></textarea>
@@ -1483,6 +1546,48 @@ input, textarea, select { font: inherit; color: inherit; }
     return null;
   }
 
+  /* ---------- 장기업무 ↔ 작업 카드 ----------
+   * 요일 칸의 카드는 parentId로 장기업무 하나에 연결될 수 있다("작업 카드").
+   * 작업 카드 완료 = 그날 할 만큼 함. 장기업무 자체의 완료와는 별개. */
+  function ltById(id) {
+    if (!id) return null;
+    for (var i = 0; i < state.longterm.length; i++) {
+      if (state.longterm[i].id === id) return state.longterm[i];
+    }
+    return null;
+  }
+
+  // 연결된 작업 카드를 날짜순으로: [{ date: 'YYYY-MM-DD', card }]
+  function workSessionsOf(parentId) {
+    var out = [];
+    Object.keys(state.weeks).forEach(function (wk) {
+      var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(wk);
+      if (!m) return;
+      var monday = new Date(+m[1], +m[2] - 1, +m[3]);
+      DAYS.forEach(function (d, i) {
+        (state.weeks[wk][d.key] || []).forEach(function (c) {
+          if (c.parentId === parentId) out.push({ date: keyOf(addDays(monday, i)), card: c });
+        });
+      });
+    });
+    out.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    return out;
+  }
+
+  function workDayCount(sessions) {
+    var seen = {};
+    sessions.forEach(function (s) { seen[s.date] = true; });
+    return Object.keys(seen).length;
+  }
+
+  // "+ 오늘 작업"이 들어갈 열: 이번 주를 보고 있고 평일이면 오늘, 아니면 보고 있는 주의 월요일
+  function workTargetList() {
+    var today = new Date();
+    var idx = (today.getDay() + 6) % 7;
+    if (sameDate(viewMonday, mondayOf(today)) && idx <= 4) return DAYS[idx].key;
+    return 'mon';
+  }
+
   function moveCard(id, targetList, targetIndex) {
     var loc = findCard(id);
     if (!loc) return;
@@ -1491,6 +1596,7 @@ input, textarea, select { font: inherit; color: inherit; }
     var dst = getList(targetList);
     if (targetIndex === undefined || targetIndex === null || targetIndex > dst.length) targetIndex = dst.length;
     if (loc.list === targetList && loc.index < targetIndex) targetIndex--;
+    if (targetList === 'long') delete loc.card.parentId; // 장기업무끼리는 연결하지 않는다
     dst.splice(targetIndex, 0, loc.card);
     save();
     render();
@@ -1523,11 +1629,23 @@ input, textarea, select { font: inherit; color: inherit; }
     return { daysLeft: daysLeft, text: text, urgent: daysLeft <= 1 };
   }
 
-  function cardHTML(c) {
+  function cardHTML(c, isLong) {
     var due = dueInfo(c);
     var dueSoon = due && due.urgent && !c.done;
     var cls = 'card prio-' + c.prio + (c.done ? ' done' : '') + (dueSoon ? ' due-soon' : '');
     var h = '<div class="' + cls + '" draggable="true" data-id="' + c.id + '" title="클릭하여 편집">';
+    var parent = !isLong ? ltById(c.parentId) : null;
+    if (parent) {
+      var pdue = dueInfo(parent);
+      h += '<div class="card-parent" title="장기업무: ' + esc(parent.title) + '">↳ ' +
+        (c.title === parent.title ? '장기업무' : esc(parent.title));
+      if (pdue && !parent.done) {
+        var dd = pdue.daysLeft < 0 ? 'D+' + (-pdue.daysLeft) : (pdue.daysLeft === 0 ? 'D-day' : 'D-' + pdue.daysLeft);
+        h += ' <span class="dd' + (pdue.daysLeft <= 3 ? ' urgent' : '') + '">· ' + dd + '</span>';
+      }
+      if (parent.done) h += ' <span class="dd">· 완료됨</span>';
+      h += '</div>';
+    }
     h += '<div class="card-top">';
     h += '<input type="checkbox" class="card-check" ' + (c.done ? 'checked' : '') + ' aria-label="완료 표시">';
     h += '<div class="card-title">';
@@ -1535,8 +1653,14 @@ input, textarea, select { font: inherit; color: inherit; }
     h += esc(c.title) + '</div></div>';
     if (c.memo) h += '<div class="card-memo">' + esc(c.memo) + '</div>';
     var subs = c.subs || [];
-    if (c.tag || due || c.carriedOver || subs.length) {
+    var sessions = isLong ? workSessionsOf(c.id) : [];
+    if (c.tag || due || c.carriedOver || subs.length || isLong) {
       h += '<div class="card-meta">';
+      if (isLong && sessions.length) {
+        var last = sessions[sessions.length - 1].date.split('-');
+        h += '<span class="session-chip" title="마지막 작업 ' + (+last[1]) + '.' + (+last[2]) +
+          '">작업 ' + workDayCount(sessions) + '일</span>';
+      }
       if (subs.length) {
         var subDone = subs.filter(function (s) { return s.done; }).length;
         h += '<span class="sub-chip' + (subDone === subs.length ? ' all-done' : '') +
@@ -1548,6 +1672,9 @@ input, textarea, select { font: inherit; color: inherit; }
       }
       if (due) h += '<span class="due-chip' + (due.urgent && !c.done ? ' urgent' : '') + '">' + esc(due.text) + '</span>';
       if (c.tag) h += '<span class="tag ' + tagClass(c.tag) + '">' + esc(c.tag) + '</span>';
+      if (isLong && !c.done) {
+        h += '<button type="button" class="work-add" title="요일 칸에 이 업무의 작업 카드를 추가">＋ 오늘 작업</button>';
+      }
       h += '</div>';
     }
     h += '</div>';
@@ -1593,8 +1720,9 @@ input, textarea, select { font: inherit; color: inherit; }
   function categoryGroupHTML(cat) {
     var isUncat = cat === null;
     var cards = cardsInCategory(cat);
+    // 완료된 장기업무는 기본 숨김 — 열 머리의 "완료 n" 토글로만 보인다(주간 "완료 숨기기"와 별개)
     var visible = cards.filter(function (c) {
-      if (state.hideDone && c.done) return false;
+      if (c.done && !state.showDoneLongterm) return false;
       if (tagFilter.size && !tagFilter.has(c.tag)) return false;
       return true;
     });
@@ -1613,7 +1741,7 @@ input, textarea, select { font: inherit; color: inherit; }
     if (!visible.length) {
       h += '<div class="empty-hint">' + (isUncat ? '카테고리 없는 업무' : '비어 있음') + '</div>';
     } else {
-      visible.forEach(function (c) { h += cardHTML(c); });
+      visible.forEach(function (c) { h += cardHTML(c, true); });
     }
     h += '</div>';
     h += '<button class="add-btn" data-list="long" data-cat="' + catAttr + '">＋ 추가</button>';
@@ -1635,7 +1763,13 @@ input, textarea, select { font: inherit; color: inherit; }
     var pct = total ? Math.round(done / total * 100) : 0;
 
     var h = '<section class="col longterm" data-list="long">';
-    h += '<div class="col-head"><span class="day">장기 업무</span><span class="count">' + done + '/' + total + '</span></div>';
+    h += '<div class="col-head"><span class="day">장기 업무</span>';
+    if (done) {
+      var showing = !!state.showDoneLongterm;
+      h += '<button type="button" class="lt-done-toggle' + (showing ? ' on' : '') + '" style="margin-left:auto" title="' +
+        (showing ? '완료한 장기업무 숨기기' : '완료한 장기업무 보기') + '">완료 ' + done + (showing ? ' 숨기기' : ' 보기') + '</button>';
+    }
+    h += '<span class="count">' + done + '/' + total + '</span></div>';
     h += '<div class="col-progress"><i style="width:' + pct + '%"></i></div>';
     h += '<div class="cat-groups">';
     state.longtermCategories.forEach(function (cat) { h += categoryGroupHTML(cat); });
@@ -2470,7 +2604,22 @@ input, textarea, select { font: inherit; color: inherit; }
         if (check.checked) loc.card.doneAt = keyOf(new Date());
         else delete loc.card.doneAt;
         save(); render();
+        if (check.checked && loc.list === 'long' && !state.showDoneLongterm) {
+          toast('장기업무를 완료해 숨겼습니다 · 열 머리의 "완료 보기"로 다시 볼 수 있어요');
+        }
       }
+      return;
+    }
+    if (e.target.closest('.lt-done-toggle')) {
+      state.showDoneLongterm = !state.showDoneLongterm;
+      save(); render();
+      return;
+    }
+    var workAdd = e.target.closest('.work-add');
+    if (workAdd) {
+      var parentEl = workAdd.closest('.card');
+      var parent = parentEl && ltById(parentEl.dataset.id);
+      if (parent) openModal(workTargetList(), null, parent.tag, parent);
       return;
     }
     var catDel = e.target.closest('.cat-del');
@@ -2720,10 +2869,60 @@ input, textarea, select { font: inherit; color: inherit; }
   }
   fDone.addEventListener('change', toggleDoneAtField);
 
-  function openModal(listKey, cardObj, presetTag) {
+  var fParent = document.getElementById('fParent');
+  var fParentField = document.getElementById('fParentField');
+  var fLog = document.getElementById('fLog');
+  var fLogField = document.getElementById('fLogField');
+
+  // 요일 카드: 연결할 장기업무 선택. 완료된 장기업무는 현재 연결된 것만 남긴다.
+  function renderParentPicker(currentId) {
+    var h = '<option value="">(연결 안 함)</option>';
+    state.longterm.forEach(function (lt) {
+      if (lt.done && lt.id !== currentId) return;
+      var due = lt.due ? ' (~' + (+lt.due.slice(5, 7)) + '.' + (+lt.due.slice(8, 10)) + ')' : '';
+      h += '<option value="' + lt.id + '"' + (lt.id === currentId ? ' selected' : '') + '>' +
+        esc(lt.title + due) + (lt.done ? ' · 완료됨' : '') + '</option>';
+    });
+    fParent.innerHTML = h;
+  }
+
+  function syncTitleRequired() {
+    fTitle.required = !fParent.value;
+    fTitle.placeholder = fParent.value ? '오늘 할 부분 (비우면 장기업무 이름)' : '예: 주간 보고서 작성';
+  }
+  fParent.addEventListener('change', syncTitleRequired);
+
+  function renderWorkLog(parentId) {
+    var sessions = workSessionsOf(parentId);
+    if (!sessions.length) {
+      fLog.innerHTML = '<div class="empty">아직 없음 · 카드의 "＋ 오늘 작업"으로 요일 칸에 작업을 추가하세요</div>';
+      return;
+    }
+    var h = '';
+    sessions.forEach(function (s) {
+      var p = s.date.split('-');
+      var dow = DOW_KO[new Date(+p[0], +p[1] - 1, +p[2]).getDay()];
+      h += '<div class="row' + (s.card.done ? ' done' : '') + '"><span class="d">' + (+p[1]) + '.' + (+p[2]) + '(' + dow + ')</span>' +
+        '<span class="t">' + (s.card.done ? '✓ ' : '') + esc(s.card.title) + '</span></div>';
+    });
+    h += '<div class="field-hint">작업한 날 ' + workDayCount(sessions) + '일 · 작업 카드 ' + sessions.length + '개</div>';
+    fLog.innerHTML = h;
+  }
+
+  function openModal(listKey, cardObj, presetTag, presetParent) {
     editing = { list: listKey, card: cardObj };
+    var isLong = listKey === 'long';
+    fParentField.style.display = isLong ? 'none' : '';
+    fLogField.style.display = isLong && cardObj ? '' : 'none';
+    if (isLong) {
+      fParent.innerHTML = '';
+      if (cardObj) renderWorkLog(cardObj.id);
+    } else {
+      renderParentPicker(cardObj ? (cardObj.parentId || '') : (presetParent ? presetParent.id : ''));
+    }
+    syncTitleRequired();
     document.getElementById('modalTitle').textContent =
-      (cardObj ? '업무 편집' : '업무 추가') + ' · ' + listName(listKey);
+      (cardObj ? '업무 편집' : (presetParent ? '작업 추가' : '업무 추가')) + ' · ' + listName(listKey);
     fTitle.value = cardObj ? cardObj.title : '';
     fMemo.value = cardObj ? cardObj.memo : '';
     subDraft = ((cardObj && cardObj.subs) || []).map(function (s) {
@@ -2739,7 +2938,7 @@ input, textarea, select { font: inherit; color: inherit; }
     selColor = (tagForColor && state.tagColors[tagForColor] !== undefined)
       ? state.tagColors[tagForColor] : nextColor();
     renderTagPicker();
-    setPrio(cardObj ? cardObj.prio : 'low');
+    setPrio(cardObj ? cardObj.prio : (presetParent ? presetParent.prio : 'low'));
     fDelete.style.display = cardObj ? '' : 'none';
     overlay.classList.add('open');
     setTimeout(function () { fTitle.focus(); }, 0);
@@ -2753,11 +2952,17 @@ input, textarea, select { font: inherit; color: inherit; }
   form.addEventListener('submit', function (e) {
     e.preventDefault();
     if (!editing) return;
-    var title = fTitle.value.trim();
+    var parentId = editing.list === 'long' ? '' : fParent.value;
+    var parentObj = ltById(parentId);
+    var title = fTitle.value.trim() || (parentObj ? parentObj.title : '');
     if (!title) { fTitle.focus(); return; }
     var tagVal = fTag.value.trim();
     if (tagVal) state.tagColors[tagVal] = selColor;
     if (editing.card) {
+      if (editing.list !== 'long') {
+        if (parentId) editing.card.parentId = parentId;
+        else delete editing.card.parentId;
+      }
       editing.card.title = title;
       editing.card.memo = fMemo.value.trim();
       editing.card.subs = collectSubs();
@@ -2771,6 +2976,7 @@ input, textarea, select { font: inherit; color: inherit; }
     } else {
       var c = card(title, fMemo.value.trim(), prioValue(), fTag.value.trim(), fDue.value || '');
       c.subs = collectSubs();
+      if (parentId) c.parentId = parentId;
       if (fDone.checked) { c.done = true; c.doneAt = fDoneAt.value || keyOf(new Date()); }
       getList(editing.list).push(c);
       toast(listName(editing.list) + '에 추가했습니다');
@@ -2785,6 +2991,10 @@ input, textarea, select { font: inherit; color: inherit; }
     var loc = findCard(editing.card.id);
     if (loc) {
       getList(loc.list).splice(loc.index, 1);
+      // 장기업무를 지우면 작업 카드는 일반 업무로 남긴다(기록 보존)
+      if (loc.list === 'long') {
+        workSessionsOf(loc.card.id).forEach(function (s) { delete s.card.parentId; });
+      }
       save();
       toast('삭제했습니다');
     }
