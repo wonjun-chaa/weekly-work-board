@@ -420,6 +420,29 @@ input, textarea, select { font: inherit; color: inherit; }
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+/* 연차·반차인 요일 열 — 공휴일과 같은 방식(열 틴트 + 이름 띠)을 오커로.
+ * 반차는 반나절은 일하니 틴트를 옅게. 공휴일 규칙보다 앞에 둬서 겹치면 공휴일이 이긴다. */
+.col.vac {
+  background: color-mix(in srgb, var(--warn) 13%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--warn) 38%, var(--line));
+}
+.col.vac.vac-half { background: color-mix(in srgb, var(--warn) 6%, var(--surface-2)); }
+.col.vac.today { border-color: var(--accent); }
+.col.vac .col-head .date { color: var(--t6t); }
+.col-vac {
+  margin: -2px 0 8px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--warn) 24%, var(--surface));
+  color: var(--t6t);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* 공휴일인 요일 열 — 열 배경을 바꾸고 머리에 이름 띠를 얹는다 */
 .col.holiday {
   background: color-mix(in srgb, var(--danger) 11%, var(--surface-2));
@@ -1586,7 +1609,7 @@ input, textarea, select { font: inherit; color: inherit; }
     return h;
   }
 
-  function columnHTML(listKey, title, dateLabel, isToday, cards, holiday) {
+  function columnHTML(listKey, title, dateLabel, isToday, cards, holiday, vacs) {
     var visible = cards.filter(function (c) {
       if (state.hideDone && c.done) return false;
       if (tagFilter.size && !tagFilter.has(c.tag)) return false;
@@ -1594,14 +1617,21 @@ input, textarea, select { font: inherit; color: inherit; }
     });
     var doneCount = cards.filter(function (c) { return c.done; }).length;
     var pct = cards.length ? Math.round(doneCount / cards.length * 100) : 0;
+    vacs = vacs || [];
+    var vacHalf = vacs.length && vacs.every(function (s) { return s.leave === 'half'; });
 
     var h = '<section class="col' + (isToday ? ' today' : '') + (holiday ? ' holiday' : '') +
+      (vacs.length ? ' vac' + (vacHalf ? ' vac-half' : '') : '') +
       '" data-list="' + listKey + '">';
     h += '<div class="col-head"><span class="day">' + title + '</span>';
     if (dateLabel) h += '<span class="date">' + dateLabel + '</span>';
     if (isToday) h += '<span class="today-chip">오늘</span>';
     h += '<span class="count">' + doneCount + '/' + cards.length + '</span></div>';
     if (holiday) h += '<div class="col-holiday">' + esc(holiday) + '</div>';
+    vacs.forEach(function (s) {
+      var tip = leaveLabel(s) + ' · ' + s.title + (s.end ? ' · ' + schedRangeText(s) : '') + ' · 월간에서 수정';
+      h += '<div class="col-vac" title="' + esc(tip) + '">' + esc(vacBandText(s)) + '</div>';
+    });
     h += '<div class="col-progress"><i style="width:' + pct + '%"></i></div>';
     h += '<div class="cardlist" data-list="' + listKey + '">';
     if (!visible.length) {
@@ -1691,8 +1721,9 @@ input, textarea, select { font: inherit; color: inherit; }
     DAYS.forEach(function (d, i) {
       var date = addDays(viewMonday, i);
       var isToday = sameDate(date, today);
+      var k = keyOf(date);
       h += columnHTML(d.key, d.label + '요일', (date.getMonth() + 1) + '.' + date.getDate(),
-        isToday, w[d.key], HOLIDAYS[keyOf(date)] || '');
+        isToday, w[d.key], HOLIDAYS[k] || '', vacationsOn(k));
     });
     h += '<div class="divider" aria-hidden="true"><i></i></div>';
     h += longtermColumnHTML();
@@ -1869,6 +1900,18 @@ input, textarea, select { font: inherit; color: inherit; }
     return sum;
   }
   function leaveOn(dateKey) { return leaveUsed(dateKey); }
+  /* 그 날 실제로 차감되는 휴가 일정 — 주간 보드 열에 연차/반차 띠를 얹는 데 쓴다.
+   * leaveDays 기준이라 공휴일·주말엔 걸리지 않는다(공휴일 띠와 겹칠 일이 없다). */
+  function vacationsOn(dateKey) {
+    return state.schedules.filter(function (s) {
+      return leaveDays(s).some(function (x) { return x.key === dateKey; });
+    }).sort(schedSort);
+  }
+  /* 달력 휴가 바와 같은 문구: 제목이 '연차'/'반차'로 시작하지 않으면 앞에 붙인다 */
+  function vacBandText(s) {
+    var pre = s.title.indexOf(leaveLabel(s)) !== 0 ? leaveLabel(s) + ' · ' : '';
+    return (s.time ? s.time + ' ' : '') + pre + s.title;
+  }
   /* 오늘을 기준으로 이미 쓴 휴가(사용)와 앞으로 쓸 휴가(예정)를 나눈다.
    * 오늘 당일은 쓰고 있는 중이라 '사용' 쪽. 남은 일수는 둘 다 뺀 값이라
    * 합계(total)는 leaveUsed(prefix)와 같다. */
